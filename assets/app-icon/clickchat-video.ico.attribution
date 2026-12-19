@@ -1,0 +1,7 @@
+asset:        clickchat-video.ico
+title:        ClickChat Video app icon, Windows .ico
+author:       잔망이 뮤즈 연구소 (ClickChat project owner)
+source:       original work (ClickChat series video icon; from clickchat-series-icons.zip, clickchat-video.ico)
+license:      MIT OR Apache-2.0
+added:        2026-12-15
+notes:        Embedded in the Windows executable by apps/filmcraft/build.rs (stable channel).
