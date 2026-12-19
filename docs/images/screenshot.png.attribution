@@ -1,0 +1,9 @@
+asset:        screenshot.png
+title:        FilmJanMang editor with ClickChat panel
+author:       Janmang Muse Lab
+source:       original work (frame from the project's own demo video, cropped to the editor window)
+license:      MIT OR Apache-2.0
+license-file:
+added:        2026-12-20
+notes:        Shows the timeline, program monitor, project clips and the ClickChat panel on the right.
+              Demo video: https://youtu.be/WxRoXDUpQc8

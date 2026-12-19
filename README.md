@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/images/logo.png" alt="FilmJanMang logo" width="160"></p>
+
 # FilmJanMang
 
 **FilmCraft with an AI agent inside — point at the exact range, tell your
@@ -10,6 +12,8 @@ the instruction in your agent chat, and the returned edit operations
 auto-apply on the timeline. The timeline stays a real, editable timeline —
 partial fixes and Ctrl+Z undo work; it is not a flattened export you have
 to redo.
+
+![FilmJanMang editor with the ClickChat panel](docs/images/screenshot.png)
 
 ## Download
 
