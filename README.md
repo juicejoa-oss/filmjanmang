@@ -17,25 +17,31 @@ to redo.
 
 ## Download
 
-Windows installer (free): see [Releases](../../releases) and download
-`FilmJanMang-0.4.9-beta-setup.exe`. The installer is unsigned, so
-SmartScreen may warn: **More info → Run anyway**. Per-user install, no
-admin rights. Mac version comes later, separately.
+**[⬇ Download FilmJanMang 0.4.9 for Windows (free)](https://github.com/juicejoa-oss/filmjanmang/releases/download/v0.4.9/FilmJanMang-0.4.9-beta-setup.exe)**
 
-Demo video: https://youtu.be/WxRoXDUpQc8
+The installer is unsigned, so SmartScreen may warn: **More info → Run
+anyway**. Per-user install, no admin rights. Mac version comes later,
+separately.
+
+Demo video (Korean, English subtitles on the way):
+https://youtu.be/WxRoXDUpQc8
 
 ## How it works
 
-1. Open your video. The ClickChat panel on the right starts a local bridge
-   automatically (green dot = ready). No Python install needed.
+1. Open your video. The ClickChat panel on the right starts a local
+   bridge automatically (green dot = ready). No Python install needed.
+   The panel starts in Korean — switch it to English with the language
+   selector at the top of the panel.
 2. If the panel says agents cannot use this window yet, click
    **"Open AI agent permission settings"** at the top of the ClickChat
    panel (under the language selector) and turn permission on yourself.
    The agent cannot turn it on for you.
-3. Pair your agent: the panel shows a 6-digit pairing code. Give the code
-   and the bundled `AGENT_SKILL.md` (in the install folder) to your agent
-   in its chat. The code rotates after pairing; later connections use the
-   issued token. Bridge work needs no SSH.
+3. Pair your agent: the panel shows a 6-digit pairing code. In your
+   agent's chat, give it the code and this file:
+   [`AGENT_SKILL.md`](beta/AGENT_SKILL.md) — attach the file or paste
+   its link. The same file ships in the install folder. The code
+   rotates after pairing; later connections use the issued token.
+   Bridge work needs no SSH.
 4. Point and fix: mark a range with the I/O keys (or select a clip), write
    the instruction in the panel, press Run, then tell your agent in chat
    to claim the job. There is no always-on watcher — the agent picks up
