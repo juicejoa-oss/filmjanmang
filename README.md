@@ -23,8 +23,11 @@ The installer is unsigned, so SmartScreen may warn: **More info → Run
 anyway**. Per-user install, no admin rights. Mac version comes later,
 separately.
 
-Demo video (Korean, English subtitles on the way):
-https://youtu.be/WxRoXDUpQc8
+Watch the 2-minute explainer — *Your AI Agent Is Editing Video the Hard
+Way*:
+https://youtu.be/WiiBau7D8Y8
+
+Full demo (Korean): https://youtu.be/WxRoXDUpQc8
 
 ## How it works
 
