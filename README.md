@@ -25,7 +25,7 @@ separately.
 
 Watch the 2-minute explainer — *Your AI Agent Is Editing Video the Hard
 Way*:
-https://youtu.be/WiiBau7D8Y8
+https://youtu.be/LsRLKi3vNw0
 
 Full demo (Korean): https://youtu.be/WxRoXDUpQc8
 
