@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 
 use crate::FilmcraftApp;
 use crate::i18n;
+use crate::native_dialogs::FileDialog;
 
 /// Agent results may run any engine command (user decision 2026-12-18:
 /// allow all, masks included). Only an empty command id is rejected.
@@ -53,6 +54,9 @@ pub struct JobRow {
     /// Returned operations apply themselves on arrival; this stops a
     /// later poll (or a Ctrl+Z by the user) from applying them again.
     pub auto_attempted: bool,
+    /// Camera-preset identity (preset, strength, range) for duplicate
+    /// Apply prevention; empty for ordinary jobs.
+    pub camera_signature: String,
     /// Bridge `updated` epoch seconds (creation time for a job this
     /// panel just queued): the queue list sorts newest first.
     pub updated: f64,
@@ -110,7 +114,7 @@ enum JobClass {
 
 fn job_class(job: &JobRow) -> JobClass {
     match job.state.as_str() {
-        "error" => JobClass::Failed,
+        "error" | "cancelled" => JobClass::Failed,
         "done" if job.operations.is_empty() && job.files.is_empty() && !job.applied => JobClass::Failed,
         "done" => JobClass::Done,
         _ => JobClass::Running,
@@ -123,11 +127,12 @@ fn job_finished(job: &JobRow) -> bool {
 
 enum Event {
     AgentInfo(Result<Value, String>),
-    JobCreated { prompt: String, kind: String, result: Result<String, String> },
+    JobCreated { prompt: String, kind: String, camera_signature: String, result: Result<String, String> },
     JobUpdated { id: String, result: Result<Value, String> },
     JobList(Result<Value, String>),
     JobsCleared(Result<Value, String>),
     AgentDisconnected(Result<Value, String>),
+    JobCancelled { id: String, result: Result<Value, String> },
     BridgeRestarted(Result<Value, String>),
 }
 
@@ -139,6 +144,15 @@ fn apply_job_json(row: &mut JobRow, job: &Value) {
         row.updated = created;
     }
     row.state = job.get("state").and_then(Value::as_str).unwrap_or("?").to_owned();
+    if let Some(cp) = job.get("camera_preset") {
+        let range = job.get("range");
+        row.camera_signature = camera_signature(
+            cp.get("id").and_then(Value::as_str).unwrap_or_default(),
+            cp.get("strength").and_then(Value::as_f64).unwrap_or(0.0) as f32,
+            range.and_then(|r| r.get("in_sec")).and_then(Value::as_f64),
+            range.and_then(|r| r.get("out_sec")).and_then(Value::as_f64),
+        );
+    }
     row.progress = job.get("progress").and_then(Value::as_f64).map(|p| p as f32);
     row.progress_note = job.get("progress_note").and_then(Value::as_str).unwrap_or_default().to_owned();
     if let Some(result) = job.get("result") {
@@ -291,6 +305,46 @@ pub struct ClickChatState {
     /// The user pressed Execute once with no range or clip target and
     /// saw the warning; a second press queues anyway.
     confirm_no_target: bool,
+    /// Camera preset section: chosen preset index and strength
+    /// (0..=1). Preview queues a still-only job; Apply queues the
+    /// range job. The agent does the processing (button + queue).
+    camera_preset: usize,
+    camera_strength: f32,
+    /// Agent-connection details expanded by the user. Paired agents
+    /// collapse to one line by default so the job list stays visible.
+    agent_settings_open: bool,
+    /// The one-click connection message was copied; shown next to
+    /// the button so the feedback is where the click happened.
+    connect_instructions_copied: bool,
+    /// Camera-look comparison window (opened from the header button
+    /// right of Help, or the panel button). The frame is frozen at
+    /// open time: playhead seconds + sequence id.
+    pub camera_window_open: bool,
+    camera_frame_sec: Option<f64>,
+    camera_frame_seq: Option<u64>,
+    /// Two AI-recommended preset indexes, fixed when the window
+    /// opens (they do not follow the strength slider).
+    camera_recommended: [usize; 2],
+    camera_recommended_for: Option<(u64, i64)>,
+    /// Selected tile: None = original, Some(i) = preset index.
+    camera_selected: Option<usize>,
+    /// Strength the selected recommended tile applies at (fixed).
+    camera_selected_strength: f32,
+    /// Muse video-edit window: person/background/partial replacement
+    /// or FLF regeneration of a wrong-motion range. The window only
+    /// queues a clip-gen job; the user's agent generates the result.
+    pub video_edit_window_open: bool,
+    video_edit_mode: usize,
+    video_edit_instruction: String,
+    video_edit_reference_image: String,
+    /// Pinpoint on the preview frame: normalized (x, y) in 0..1
+    /// plus the frame time it was marked on, so the agent knows
+    /// exactly which spot (person, object, hand) to fix.
+    video_edit_pin: Option<(f32, f32)>,
+    video_edit_pin_frame_sec: Option<f64>,
+    /// Which recommended frame (start/middle/end) the preview
+    /// shows; the user can switch frames and move the pin.
+    video_edit_frame_choice: usize,
     /// Apply-ready job ids already shown, so a newly finished job can
     /// scroll itself into view once.
     seen_apply_ids: Vec<String>,
@@ -380,7 +434,7 @@ impl ClickChatState {
                         self.bridge_conflict = !e.contains("connection failed");
                     }
                 },
-                Event::JobCreated { prompt, kind, result } => match result {
+                Event::JobCreated { prompt, kind, camera_signature, result } => match result {
                     Ok(id) => {
                         self.bridge_ok = Some(true);
                         self.last_queued_prompt = Some(prompt.clone());
@@ -388,7 +442,7 @@ impl ClickChatState {
                             .duration_since(std::time::UNIX_EPOCH)
                             .map(|d| d.as_secs_f64())
                             .unwrap_or(0.0);
-                        self.jobs.push(JobRow { id, prompt, kind, state: "pending".into(), updated: now, ..Default::default() });
+                        self.jobs.push(JobRow { id, prompt, kind, camera_signature, state: "pending".into(), updated: now, ..Default::default() });
                         self.status = tl!("Queued. The status changes when the agent picks it up.").into();
                     }
                     Err(e) => {
@@ -401,6 +455,14 @@ impl ClickChatState {
                         && let Some(row) = self.jobs.iter_mut().find(|j| j.id == id)
                     {
                         apply_job_json(row, &job);
+                    }
+                }
+                Event::JobCancelled { id, result } => {
+                    if result.is_ok() {
+                        if let Some(row) = self.jobs.iter_mut().find(|j| j.id == id) {
+                            row.state = "cancelled".into();
+                        }
+                        self.status = tl!("Job cancelled.").into();
                     }
                 }
                 Event::JobList(result) => {
@@ -517,6 +579,60 @@ pub(crate) fn release_agent_on_exit() {
 
 fn bridge_port() -> u16 {
     std::env::var("CLICKCHAT_VIDEO_BRIDGE_PORT").ok().and_then(|v| v.parse().ok()).unwrap_or(8189)
+}
+
+/// The one-click first-connection message a new user pastes into
+/// their agent's chat: where the skill files are, the current
+/// pairing code, and the exact connection steps, so nobody has to
+/// assemble these by hand from the first-run guide.
+fn agent_connect_message(
+    ko: bool,
+    pairing_code: Option<&str>,
+    allow_remote: bool,
+    port: u16,
+    skill_path: &str,
+    personal_path: &str,
+) -> String {
+    const REPO: &str = "https://github.com/juicejoa-oss/filmjanmang";
+    if ko {
+        let code = pairing_code.unwrap_or("(패널의 현재 6자리 코드를 확인해줘)");
+        let remote = if allow_remote { "켜져 있어" } else { "꺼져 있어" };
+        format!(
+            "필름잔망(FilmJanMang)에 연결해줘.\n\n\
+             1. 먼저 스킬 파일을 읽어줘.\n\
+             - 기본 스킬: {skill_path}\n\
+             - 개인화 파일: {personal_path}\n\
+             - 이 PC 파일에 접근할 수 없으면 {REPO} 저장소의 beta/AGENT_SKILL.md를 읽어줘.\n\
+             기본 스킬을 먼저, 개인화 파일을 나중에 읽고, 필름잔망 작업에서는 그 절차를 따라줘.\n\n\
+             2. 페어링 코드는 {code}이고 브리지 포트는 {port}야.\n\
+             - 같은 PC에서 도는 에이전트면 주소는 127.0.0.1이야.\n\
+             - 다른 기기나 클라우드 에이전트면 내가 알려주는 이 PC의 Tailscale 주소를 써줘. \
+             지금 패널의 \"다른 기기의 에이전트 허용\"은 {remote}. 꺼져 있으면 연결을 시도하지 말고, \
+             먼저 패널에서 켜달라고 나에게 알려줘.\n\n\
+             3. 스킬 파일 절차대로 POST /clickchat/pair 로 페어링하고, 발급된 토큰은 비밀로 보관해줘. \
+             그다음 GET /muse/ping 으로 연결을 확인하고, 필름잔망 큐 작업을 가져갈 준비가 됐는지 알려줘. \
+             페어링 코드와 토큰은 채팅이나 로그에 다시 출력하지 마."
+        )
+    } else {
+        let code = pairing_code.unwrap_or("(ask me for the current 6-digit code in the panel)");
+        let remote = if allow_remote { "on" } else { "off" };
+        format!(
+            "Connect to FilmJanMang for me.\n\n\
+             1. First read the skill files.\n\
+             - Base skill: {skill_path}\n\
+             - Personal file: {personal_path}\n\
+             - If you cannot access files on this PC, read beta/AGENT_SKILL.md in {REPO}.\n\
+             Read the base skill first and the personal file second, and follow that procedure for FilmJanMang work.\n\n\
+             2. The pairing code is {code} and the bridge port is {port}.\n\
+             - If you run on this same PC, the address is 127.0.0.1.\n\
+             - If you are on another device or in the cloud, use this PC's Tailscale address, which I will give you. \
+             \"Allow agents on other devices\" in the panel is currently {remote}. If it is off, do not try to connect; \
+             tell me to turn it on in the panel first.\n\n\
+             3. Pair with POST /clickchat/pair exactly as the skill file says, keep the issued token secret, \
+             then confirm the connection with GET /muse/ping and tell me whether you are ready to pick up FilmJanMang queue jobs. \
+             Do not print the pairing code or token back into chat or logs."
+        )
+    }
 }
 
 /// One HTTP/1.0 JSON request to the loopback bridge. Blocking; callers run
@@ -737,14 +853,108 @@ fn fmt_ago(ago: f64) -> String {
 }
 
 /// The language the ClickChat panel draws in: its own preference
-/// (`general.clickchatLanguage`, Korean by default), or the interface
+/// (`general.clickchatLanguage`, English by default), or the interface
 /// language when that preference says `app`. The menus keep the
 /// interface language either way.
-fn panel_lang(app: &FilmcraftApp) -> i18n::Lang {
+pub(crate) fn panel_lang(app: &FilmcraftApp) -> i18n::Lang {
     match app.session.prefs.general.clickchat_language.as_str() {
         "app" => i18n::lang(),
-        code => i18n::code_lang(code).unwrap_or_else(|| i18n::code_lang("ko").unwrap_or(i18n::Lang::EN)),
+        code => i18n::code_lang(code).unwrap_or(i18n::Lang::EN),
     }
+}
+
+
+/// Camera looks compared in the comparison window. Names are proper
+/// names and stay English in every panel language.
+pub const CAMERA_PRESETS: [(&str, &str); 7] = [
+    ("natural", "Natural Photo"),
+    ("warm-film", "Warm Portrait Film"),
+    ("cool-day", "Cool Daylight Film"),
+    ("night-neon", "Night Neon"),
+    ("faded-scan", "Faded Scan"),
+    ("phone", "Phone Camera"),
+    ("cinema", "Cinema"),
+];
+
+fn camera_signature(preset_id: &str, strength: f32, range_in: Option<f64>, range_out: Option<f64>) -> String {
+    format!("{preset_id}|{strength:.2}|{}|{}", range_in.map(|v| format!("{v:.2}")).unwrap_or_default(), range_out.map(|v| format!("{v:.2}")).unwrap_or_default())
+}
+
+/// Two recommended looks from the frozen frame's brightness and
+/// saturation. A simple heuristic, fixed while the window is open.
+fn camera_recommend(img: &crate::frames::Rgba) -> [usize; 2] {
+    let (mut lum, mut sat, mut n) = (0.0f64, 0.0f64, 0.0f64);
+    for px in img.px.chunks_exact(4).step_by(16) {
+        let (r, g, b) = (px[0] as f64, px[1] as f64, px[2] as f64);
+        lum += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        sat += r.max(g).max(b) - r.min(g).min(b);
+        n += 1.0;
+    }
+    if n == 0.0 { return [0, 1]; }
+    let (lum, sat) = (lum / n, sat / n);
+    if lum < 70.0 { [3, 0] } else if sat > 70.0 { [0, 4] } else if lum > 170.0 { [2, 0] } else { [1, 0] }
+}
+
+/// Approximate one camera look on the frozen frame for comparison.
+/// The agent's final processing (grain, halation, aperture) may
+/// differ slightly; the window says so.
+fn camera_look(img: &crate::frames::Rgba, preset: usize, strength: f32) -> crate::frames::Rgba {
+    let s = strength.clamp(0.0, 1.0);
+    // (temperature, contrast, saturation, lift, vignette, grain)
+    let (temp, contrast, sat, lift, vig, grain): (f32, f32, f32, f32, f32, f32) = match preset {
+        0 => (0.0, 0.94, 0.96, 6.0, 0.0, 0.0),       // Natural: soften plastic contrast
+        1 => (14.0, 1.02, 1.05, 4.0, 0.18, 5.0),     // Warm film
+        2 => (-14.0, 1.0, 0.94, 2.0, 0.08, 3.0),     // Cool day
+        3 => (-6.0, 1.12, 1.18, -4.0, 0.30, 7.0),    // Night neon
+        4 => (6.0, 0.86, 0.72, 14.0, 0.22, 6.0),     // Faded scan
+        5 => (2.0, 1.06, 1.10, 0.0, 0.05, 9.0),      // Phone
+        _ => (-2.0, 1.08, 0.88, 2.0, 0.38, 4.0),     // Cinema
+    };
+    let (cx, cy) = (img.w as f32 / 2.0, img.h as f32 / 2.0);
+    let max_d = (cx * cx + cy * cy).sqrt().max(1.0);
+    let mut px = Vec::with_capacity(img.px.len());
+    for (i, p) in img.px.chunks_exact(4).enumerate() {
+        let x = (i % img.w.max(1)) as f32;
+        let y = (i / img.w.max(1)) as f32;
+        let d = ((x - cx) * (x - cx) + (y - cy) * (y - cy)).sqrt() / max_d;
+        let vig_f = 1.0 - vig * s * d * d;
+        // Deterministic grain so slider moves do not shimmer.
+        let hash = ((i as u32).wrapping_mul(2_654_435_761) >> 24) as f32 / 255.0 - 0.5;
+        let g = hash * grain * s;
+        let (mut r, mut gg, mut b) = (p[0] as f32, p[1] as f32, p[2] as f32);
+        r += temp * s; b -= temp * s;
+        let mean = (r + gg + b) / 3.0;
+        let sat_f = 1.0 + (sat - 1.0) * s;
+        r = mean + (r - mean) * sat_f;
+        gg = mean + (gg - mean) * sat_f;
+        b = mean + (b - mean) * sat_f;
+        let con_f = 1.0 + (contrast - 1.0) * s;
+        let f = |v: f32| (((v - 128.0) * con_f + 128.0 + lift * s + g) * vig_f).clamp(0.0, 255.0) as u8;
+        px.extend_from_slice(&[f(r), f(gg), f(b), p[3]]);
+    }
+    crate::frames::Rgba { w: img.w, h: img.h, px }
+}
+
+/// Open the camera-look comparison window on the current playhead
+/// frame. Called by the small header button right of Help.
+pub fn open_camera_window(app: &mut FilmcraftApp) {
+    let seq_id = app.session.state.active_sequence;
+    app.clickchat.camera_frame_seq = seq_id.map(|id| id.0);
+    app.clickchat.camera_frame_sec = seq_id
+        .and_then(|id| app.session.state.playheads.get(&id).copied())
+        .map(|t| t.0 as f64 / 254_016_000_000.0);
+    app.clickchat.camera_selected = None;
+    app.clickchat.camera_window_open = true;
+}
+
+/// Open the Muse video-edit window beside Camera presets. It works
+/// on the pointed I/O range or the selected clips and queues one
+/// clip-gen job for the user's agent.
+pub fn open_video_edit_window(app: &mut FilmcraftApp) {
+    app.clickchat.video_edit_pin = None;
+    app.clickchat.video_edit_pin_frame_sec = None;
+    app.clickchat.video_edit_frame_choice = 1;
+    app.clickchat.video_edit_window_open = true;
 }
 
 pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: egui::Rect) {
@@ -1069,7 +1279,645 @@ fn clear_range_pins(app: &mut FilmcraftApp) {
     let _ = app.session.execute("markers.clearInOut", json!({"target": "program"}));
 }
 
+/// Camera-look comparison: one frozen playhead frame, original and
+/// two AI recommendations fixed at the top, the other looks below
+/// following the strength slider. Apply queues exactly one job for
+/// the pointed range (or selected clips); duplicates are refused.
+#[allow(clippy::too_many_arguments)]
+fn show_camera_window(
+    app: &mut FilmcraftApp,
+    ui: &mut egui::Ui,
+    seq_id: Option<filmcraft_project::ItemId>,
+    seq_in: Option<f64>,
+    seq_out: Option<f64>,
+    selection: &[u64],
+    overlap_clips: &[u64],
+    fps: f64,
+) {
+    let ctx = ui.ctx().clone();
+    let mut open = true;
+    // Comparison is the point of this window, so open it nearly as
+    // large as the app window instead of as a small dialog. The
+    // tiles below scale with the available width and height.
+    let viewport = ctx.content_rect();
+    let window_size = egui::vec2(
+        (viewport.width() * 0.94).clamp(900.0, 1720.0).min(viewport.width()),
+        (viewport.height() * 0.92).clamp(620.0, 980.0).min(viewport.height()),
+    );
+    let window_pos = viewport.min + (viewport.size() - window_size) / 2.0;
+    egui::Window::new(tl!("Camera presets"))
+        .open(&mut open)
+        .default_pos(window_pos)
+        .default_size(window_size)
+        .min_size(egui::vec2(760.0, 560.0))
+        .resizable(true)
+        .show(&ctx, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+            let frame_sec = app.clickchat.camera_frame_sec.unwrap_or(0.0);
+            match (seq_in, seq_out) {
+                (Some(a), Some(b)) => ui.label(tlf!("Range {start} → {end} · Frame {frame}", start = fmt_time(a), end = fmt_time(b), frame = fmt_time(frame_sec))),
+                (Some(a), None) => ui.label(tlf!("Range {start} → to the end · Frame {frame}", start = fmt_time(a), frame = fmt_time(frame_sec))),
+                _ if !selection.is_empty() => ui.label(tlf!("Selected clips: {count} · Frame {frame}", count = selection.len(), frame = fmt_time(frame_sec))),
+                _ => ui.weak(tl!("No range — press I and O on the timeline (not markers)")),
+            };
+            ui.weak(tl!("Preview is approximate; your agent does the final processing."));
+            let Some(seq_item) = seq_id else {
+                ui.weak(tl!("Open a sequence to queue instructions."));
+                return;
+            };
+            if app.clickchat.camera_strength <= 0.0 {
+                app.clickchat.camera_strength = 0.8;
+            }
+            // Frozen frame from the frame server (CPU composite).
+            let frame_no = if fps > 0.0 { (frame_sec * fps).round() as i64 } else { 0 };
+            let key = crate::frames::FrameKey {
+                target: crate::frames::Target::Sequence(seq_item),
+                frame: frame_no,
+                size: 640,
+                revision: app.session.render_revision(),
+                draft: false,
+            };
+            let project = app.session.project.clone();
+            let tick = filmcraft_time::Tick((frame_sec * 254_016_000_000.0) as i64);
+            app.frames.request(key, tick, 0.25, &project, 0);
+            let Some(img) = app.frames.get(&key) else {
+                ui.label(tl!("Preparing the frame…"));
+                ctx.request_repaint_after(Duration::from_millis(200));
+                return;
+            };
+            if app.clickchat.camera_recommended_for != Some((seq_item.0, frame_no)) {
+                app.clickchat.camera_recommended = camera_recommend(&img);
+                app.clickchat.camera_recommended_for = Some((seq_item.0, frame_no));
+            }
+            let recommended = app.clickchat.camera_recommended;
+            let strength = app.clickchat.camera_strength;
+            // Three tile rows plus labels and controls should fit
+            // the enlarged window at a glance on a typical display;
+            // on a shorter window the scroll area takes over rather
+            // than shrinking the tiles back down.
+            let width_tile = (ui.available_width() - 24.0) / 3.0;
+            let height_tile = ((window_size.y - 260.0).max(420.0) / 3.0) * img.w as f32 / img.h.max(1) as f32;
+            let tile_w = width_tile.min(height_tile).clamp(240.0, 560.0);
+            let tile_h = tile_w * img.h as f32 / img.w.max(1) as f32;
+            let mut pick: Option<(Option<usize>, f32)> = None;
+            // Top row: original + AI recommendations, fixed.
+            ui.strong(tl!("AI recommendations"));
+            ui.horizontal(|ui| {
+                let tiles: [(Option<usize>, String, f32); 3] = [
+                    (None, tl!("Original").to_owned(), 0.0),
+                    (Some(recommended[0]), format!("AI · {}", CAMERA_PRESETS[recommended[0]].1), 0.8),
+                    (Some(recommended[1]), format!("AI · {}", CAMERA_PRESETS[recommended[1]].1), 0.8),
+                ];
+                for (preset, label, tile_strength) in tiles {
+                    let name = format!("clickchat-camera-fixed-{}", preset.map(|i| i as i64).unwrap_or(-1));
+                    let tkey = crate::frames::FrameKey { size: 251 + preset.unwrap_or(9) as u32, revision: key.revision ^ ((tile_strength * 100.0) as u64), ..key };
+                    let tex = match preset {
+                        None => app.texture_for(&ctx, &name, tkey, &img),
+                        Some(i) => app.texture_for_mapped(&ctx, &name, tkey, &img, |im| camera_look(im, i, tile_strength)),
+                    };
+                    ui.vertical(|ui| {
+                        let selected = app.clickchat.camera_selected == preset;
+                        let resp = ui.add(egui::Image::new(egui::load::SizedTexture::new(tex, egui::vec2(tile_w, tile_h))).sense(egui::Sense::click()));
+                        if selected { ui.painter().rect_stroke(resp.rect, 2.0, egui::Stroke::new(3.0, egui::Color32::from_rgb(46, 204, 113)), egui::StrokeKind::Inside); }
+                        if resp.clicked() { pick = Some((preset, tile_strength)); }
+                        ui.label(label);
+                    });
+                }
+            });
+            ui.separator();
+            ui.add(egui::Slider::new(&mut app.clickchat.camera_strength, 0.0..=1.0).text(tl!("Strength")));
+            let strength = app.clickchat.camera_strength;
+            // Other looks follow the slider.
+            let others: Vec<usize> = (0..CAMERA_PRESETS.len()).filter(|i| !recommended.contains(i)).collect();
+            for row in others.chunks(3) {
+                ui.horizontal(|ui| {
+                    for &i in row {
+                        let name = format!("clickchat-camera-look-{i}");
+                        let tkey = crate::frames::FrameKey { size: 260 + i as u32, revision: key.revision ^ ((strength * 100.0) as u64) << 8, ..key };
+                        let tex = app.texture_for_mapped(&ctx, &name, tkey, &img, |im| camera_look(im, i, strength));
+                        ui.vertical(|ui| {
+                            let selected = app.clickchat.camera_selected == Some(i);
+                            let resp = ui.add(egui::Image::new(egui::load::SizedTexture::new(tex, egui::vec2(tile_w, tile_h))).sense(egui::Sense::click()));
+                        if selected { ui.painter().rect_stroke(resp.rect, 2.0, egui::Stroke::new(3.0, egui::Color32::from_rgb(46, 204, 113)), egui::StrokeKind::Inside); }
+                            if resp.clicked() { pick = Some((Some(i), strength)); }
+                            ui.label(CAMERA_PRESETS[i].1);
+                        });
+                    }
+                });
+            }
+            if let Some((preset, tile_strength)) = pick {
+                app.clickchat.camera_selected = preset;
+                app.clickchat.camera_selected_strength = tile_strength;
+                if let Some(i) = preset { app.clickchat.camera_preset = i; }
+            }
+            ui.separator();
+            let has_target = seq_in.is_some() || !selection.is_empty();
+            let selected = app.clickchat.camera_selected;
+            // Recommended tiles keep their fixed strength; slider
+            // tiles apply at the current slider value.
+            let apply_strength = match selected {
+                Some(i) if recommended.contains(&i) => 0.8,
+                _ => strength,
+            };
+            let signature = selected.map(|i| camera_signature(CAMERA_PRESETS[i].0, apply_strength, seq_in, seq_out)).unwrap_or_default();
+            let duplicate = !signature.is_empty()
+                && app.clickchat.jobs.iter().any(|j| j.camera_signature == signature && job_class(j) == JobClass::Running);
+            if duplicate {
+                ui.weak(tl!("Already queued."));
+            }
+            let can_apply = selected.is_some() && has_target && !duplicate;
+            if ui.add_enabled(can_apply, egui::Button::new(tl!("Apply this look to the range"))).clicked() {
+                if let Some(i) = selected {
+                    let (preset_id, preset_label) = CAMERA_PRESETS[i];
+                    let camera_range = match (seq_in, seq_out) {
+                        (Some(a), Some(b)) => format!("{a:.2}s-{b:.2}s"),
+                        (Some(a), None) => format!("from {a:.2}s"),
+                        _ => "the selected clips".to_owned(),
+                    };
+                    let prompt = format!(
+                        "Apply the '{preset_id}' camera preset at strength {apply_strength:.2} to {camera_range} only. Process the range (tone/aperture/flare/chromatic/shutter/ISO grain/white balance/vignette/halation/soften as the preset defines), keep audio, leave everything outside the range untouched, and return the result on the timeline."
+                    );
+                    let clip_ids: Vec<u64> = if selection.is_empty() { overlap_clips.to_vec() } else { selection.to_vec() };
+                    let body = json!({
+                        "kind": "edit-ops",
+                        "prompt": prompt,
+                        "commands": [format!("Camera preset {preset_label} (apply, strength {apply_strength:.2})")],
+                        "command_details": [{"text": prompt, "range": {"in_sec": seq_in, "out_sec": seq_out}, "clip_ids": clip_ids}],
+                        "project": app.session.path,
+                        "sequence": seq_id.map(|id| id.0),
+                        "range": {"in_sec": seq_in, "out_sec": seq_out, "fps": fps},
+                        "selection": {"clip_ids": clip_ids},
+                        "context": {"playhead_sec": frame_sec},
+                        "panel_language": i18n::code(panel_lang(app)),
+                        "camera_preset": {"id": preset_id, "label": preset_label, "mode": "apply", "strength": apply_strength},
+                    });
+                    let tx = app.clickchat.sender();
+                    spawn(tx, move || {
+                        let result = http("POST", "/editor/jobs", Some(&body))
+                            .and_then(|v| v.get("id").and_then(Value::as_str).map(str::to_owned).ok_or_else(|| "The job has no id".to_owned()));
+                        Event::JobCreated { prompt, kind: "edit-ops".into(), camera_signature: signature, result }
+                    });
+                    app.clickchat.status = tl!("Queued. Tell your agent in chat to pick it up.").into();
+                }
+            }
+            if !has_target {
+                ui.weak(tl!("Point at a range (I/O) or select a clip first."));
+            }
+            });
+        });
+    if !open {
+        app.clickchat.camera_window_open = false;
+    }
+}
+
+
+const VIDEO_EDIT_MODES: [(&str, &str); 4] = [
+    ("person-replacement", "Person replacement"),
+    ("background-replacement", "Background replacement"),
+    ("partial-edit", "Partial edit"),
+    ("motion-flf", "Fix wrong motion (FLF regeneration)"),
+];
+
+fn tick_seconds(tick: filmcraft_time::Tick) -> f64 {
+    tick.0 as f64 / 254_016_000_000.0
+}
+
+/// Muse video edit: queue one clip-gen job for the pointed range or
+/// selected clips. For wrong motion, the FLF first image is the
+/// previous clip's last frame and the last image is the next clip's
+/// first frame, so the regenerated segment joins both neighbours.
+pub fn show_video_edit_window_if_open(app: &mut FilmcraftApp, ui: &mut egui::Ui) {
+    if !app.clickchat.video_edit_window_open {
+        return;
+    }
+    let lang = panel_lang(app);
+    i18n::in_lang(lang, || {
+        let seq = app.session.active_sequence().cloned();
+        let seq_id = app.session.state.active_sequence;
+        let selection: Vec<u64> = app.session.state.selection.iter().map(|c| c.0).collect();
+        let seq_in = seq.as_ref().and_then(|s| s.mark_in).map(tick_seconds);
+        let seq_out = seq.as_ref().and_then(|s| s.mark_out).map(tick_seconds);
+        let fps = seq.as_ref().map(|s| s.settings.frame_rate.as_f64()).unwrap_or(0.0);
+        let frame_sec = if fps > 0.0 { 1.0 / fps } else { 1.0 / 24.0 };
+
+        // Target interval and the video track that carries it.
+        let mut target: Option<(f64, f64, Vec<u64>, usize)> = None;
+        if let Some(seq) = &seq {
+            let selected: Vec<(usize, &filmcraft_project::TrackItem)> = seq
+                .video_tracks
+                .iter()
+                .enumerate()
+                .flat_map(|(track, t)| t.items.iter().map(move |item| (track, item)))
+                .filter(|(_, item)| selection.contains(&item.id.0))
+                .collect();
+            if let Some(start) = seq_in {
+                let end = seq_out.unwrap_or_else(|| {
+                    selected
+                        .iter()
+                        .map(|(_, item)| tick_seconds(item.start + item.duration))
+                        .fold(start + frame_sec, f64::max)
+                });
+                let overlap: Vec<(usize, &filmcraft_project::TrackItem)> = seq
+                    .video_tracks
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(track, t)| t.items.iter().map(move |item| (track, item)))
+                    .filter(|(_, item)| {
+                        let item_start = tick_seconds(item.start);
+                        let item_end = tick_seconds(item.start + item.duration);
+                        item_start < end && item_end > start
+                    })
+                    .collect();
+                let track = overlap.last().map(|(track, _)| *track).unwrap_or(0);
+                let clip_ids = overlap.iter().map(|(_, item)| item.id.0).collect();
+                target = Some((start, end.max(start + frame_sec), clip_ids, track));
+            } else if !selected.is_empty() {
+                let start = selected.iter().map(|(_, item)| tick_seconds(item.start)).fold(f64::MAX, f64::min);
+                let end = selected
+                    .iter()
+                    .map(|(_, item)| tick_seconds(item.start + item.duration))
+                    .fold(f64::MIN, f64::max);
+                let track = selected[0].0;
+                let clip_ids = selected.iter().map(|(_, item)| item.id.0).collect();
+                target = Some((start, end, clip_ids, track));
+            }
+        }
+
+        // Neighbouring clips on the target track, for FLF boundaries.
+        let (previous, next) = match (&seq, &target) {
+            (Some(seq), Some((start, end, _, track))) => {
+                let items = seq.video_tracks.get(*track).map(|t| &t.items);
+                let previous = items.and_then(|items| {
+                    items
+                        .iter()
+                        .filter(|item| tick_seconds(item.start + item.duration) <= start + frame_sec * 0.5)
+                        .max_by(|a, b| {
+                            tick_seconds(a.start + a.duration)
+                                .partial_cmp(&tick_seconds(b.start + b.duration))
+                                .unwrap_or(std::cmp::Ordering::Equal)
+                        })
+                        .map(|item| (item.id.0, tick_seconds(item.start + item.duration)))
+                });
+                let next = items.and_then(|items| {
+                    items
+                        .iter()
+                        .filter(|item| tick_seconds(item.start) >= end - frame_sec * 0.5)
+                        .min_by(|a, b| tick_seconds(a.start).partial_cmp(&tick_seconds(b.start)).unwrap_or(std::cmp::Ordering::Equal))
+                        .map(|item| (item.id.0, tick_seconds(item.start)))
+                });
+                (previous, next)
+            }
+            _ => (None, None),
+        };
+
+        let ctx = ui.ctx().clone();
+        let mut open = true;
+        egui::Window::new(tl!("Muse video edit"))
+            .open(&mut open)
+            .default_size(egui::vec2(760.0, 860.0))
+            .min_size(egui::vec2(600.0, 560.0))
+            .resizable(true)
+            .show(&ctx, |ui| {
+                match &target {
+                    Some((start, end, clip_ids, _)) => {
+                        ui.strong(tlf!(
+                            "Target {start} → {end} · {count} clip(s)",
+                            start = fmt_time(*start),
+                            end = fmt_time(*end),
+                            count = clip_ids.len()
+                        ));
+                    }
+                    None => {
+                        ui.weak(tl!("Point at a range (I/O) or select a clip first."));
+                    }
+                }
+                ui.separator();
+                ui.strong(tl!("What should change?"));
+                for (index, (mode_id, _)) in VIDEO_EDIT_MODES.iter().enumerate() {
+                    let label = match *mode_id {
+                        "person-replacement" => tl!("Person replacement"),
+                        "background-replacement" => tl!("Background replacement"),
+                        "partial-edit" => tl!("Partial edit"),
+                        _ => tl!("Fix wrong motion (FLF regeneration)"),
+                    };
+                    ui.radio_value(&mut app.clickchat.video_edit_mode, index, label);
+                }
+                let mode = VIDEO_EDIT_MODES[app.clickchat.video_edit_mode.min(VIDEO_EDIT_MODES.len() - 1)];
+                if mode.0 == "motion-flf" {
+                    ui.weak(tl!(
+                        "FLF: the previous clip's last frame becomes the first image, and the next clip's first frame becomes the last image."
+                    ));
+                    if let Some((clip_id, end)) = previous {
+                        ui.label(tlf!("First image: previous clip {clip} last frame at {time}", clip = clip_id, time = fmt_time((end - frame_sec).max(0.0))));
+                    } else {
+                        ui.weak(tl!("No previous clip: the target's first frame is used as the first image."));
+                    }
+                    if let Some((clip_id, start)) = next {
+                        ui.label(tlf!("Last image: next clip {clip} first frame at {time}", clip = clip_id, time = fmt_time(start)));
+                    } else {
+                        ui.weak(tl!("No next clip: the target's last frame is used as the last image."));
+                    }
+                }
+
+                ui.separator();
+                ui.strong(tl!("Pinpoint (optional)"));
+                ui.weak(tl!("Recommended frames from the target are shown first. Pick a frame, then click the preview to mark the exact spot to fix; click again to move the marker."));
+                // Recommended frames: start / middle / end of the
+                // target (or the playhead when nothing is pointed).
+                let playhead_sec = seq_id
+                    .and_then(|id| app.session.state.playheads.get(&id).copied())
+                    .map(tick_seconds)
+                    .unwrap_or(0.0);
+                let recommended: [(f64, &str); 3] = match &target {
+                    Some((start, end, _, _)) => [
+                        (*start, tl!("Start")),
+                        ((start + end) / 2.0, tl!("Middle")),
+                        ((end - frame_sec).max(*start), tl!("End")),
+                    ],
+                    None => [(playhead_sec, tl!("Start")), (playhead_sec, tl!("Middle")), (playhead_sec, tl!("End"))],
+                };
+                let choice = app.clickchat.video_edit_frame_choice.min(2);
+                let preview_sec = recommended[choice].0;
+                if let Some(seq_item) = seq_id {
+                    let project = app.session.project.clone();
+                    let revision = app.session.render_revision();
+                    let mut frame_image = |app: &mut FilmcraftApp, sec: f64, size: u32| -> Option<std::sync::Arc<crate::frames::Rgba>> {
+                        let frame_no = if fps > 0.0 { (sec * fps).round() as i64 } else { 0 };
+                        let key = crate::frames::FrameKey {
+                            target: crate::frames::Target::Sequence(seq_item),
+                            frame: frame_no,
+                            size,
+                            revision,
+                            draft: false,
+                        };
+                        let tick = filmcraft_time::Tick((sec * 254_016_000_000.0) as i64);
+                        app.frames.request(key, tick, 0.25, &project, 0);
+                        app.frames.get(&key)
+                    };
+                    // Recommended-frame thumbnails; clicking one
+                    // switches the large preview to that frame.
+                    ui.horizontal(|ui| {
+                        for (index, (sec, label)) in recommended.iter().enumerate() {
+                            ui.vertical(|ui| {
+                                match frame_image(app, *sec, 320) {
+                                    Some(img) => {
+                                        let thumb_w = 200.0_f32;
+                                        let thumb_h = thumb_w * img.h as f32 / img.w.max(1) as f32;
+                                        let key = crate::frames::FrameKey {
+                                            target: crate::frames::Target::Sequence(seq_item),
+                                            frame: if fps > 0.0 { (sec * fps).round() as i64 } else { 0 },
+                                            size: 320,
+                                            revision,
+                                            draft: false,
+                                        };
+                                        let tex = app.texture_for(&ctx, &format!("clickchat-video-edit-thumb-{index}"), key, &img);
+                                        let resp = ui.add(egui::Image::new(egui::load::SizedTexture::new(tex, egui::vec2(thumb_w, thumb_h))).sense(egui::Sense::click()));
+                                        if index == choice {
+                                            ui.painter().rect_stroke(resp.rect, 2.0, egui::Stroke::new(3.0, egui::Color32::from_rgb(46, 204, 113)), egui::StrokeKind::Inside);
+                                        }
+                                        if resp.clicked() {
+                                            app.clickchat.video_edit_frame_choice = index;
+                                            if app.clickchat.video_edit_pin.is_some() {
+                                                app.clickchat.video_edit_pin_frame_sec = Some(*sec);
+                                            }
+                                        }
+                                    }
+                                    None => {
+                                        ui.label(tl!("Preparing the frame…"));
+                                    }
+                                }
+                                ui.label(format!("{label} · {}", fmt_time(*sec)));
+                            });
+                        }
+                    });
+                    // Large preview of the chosen frame; click marks
+                    // the pinpoint, shown with a marker.
+                    match frame_image(app, preview_sec, 960) {
+                        Some(img) => {
+                            let avail_w = ui.available_width().max(320.0);
+                            let preview_w = avail_w.min(720.0);
+                            let preview_h = (preview_w * img.h as f32 / img.w.max(1) as f32).min(420.0);
+                            let key = crate::frames::FrameKey {
+                                target: crate::frames::Target::Sequence(seq_item),
+                                frame: if fps > 0.0 { (preview_sec * fps).round() as i64 } else { 0 },
+                                size: 960,
+                                revision,
+                                draft: false,
+                            };
+                            let tex = app.texture_for(&ctx, "clickchat-video-edit-preview", key, &img);
+                            let resp = ui.add(egui::Image::new(egui::load::SizedTexture::new(tex, egui::vec2(preview_w, preview_h))).sense(egui::Sense::click()));
+                            if resp.clicked()
+                                && let Some(pos) = resp.interact_pointer_pos()
+                            {
+                                let x = ((pos.x - resp.rect.min.x) / resp.rect.width()).clamp(0.0, 1.0);
+                                let y = ((pos.y - resp.rect.min.y) / resp.rect.height()).clamp(0.0, 1.0);
+                                app.clickchat.video_edit_pin = Some((x, y));
+                                app.clickchat.video_edit_pin_frame_sec = Some(preview_sec);
+                            }
+                            if let Some((x, y)) = app.clickchat.video_edit_pin {
+                                let at = egui::pos2(resp.rect.min.x + x * resp.rect.width(), resp.rect.min.y + y * resp.rect.height());
+                                let painter = ui.painter();
+                                painter.circle_stroke(at, 14.0, egui::Stroke::new(3.0, egui::Color32::from_rgb(255, 64, 64)));
+                                painter.circle_filled(at, 3.0, egui::Color32::from_rgb(255, 64, 64));
+                                painter.line_segment([egui::pos2(at.x - 22.0, at.y), egui::pos2(at.x - 8.0, at.y)], egui::Stroke::new(2.0, egui::Color32::from_rgb(255, 64, 64)));
+                                painter.line_segment([egui::pos2(at.x + 8.0, at.y), egui::pos2(at.x + 22.0, at.y)], egui::Stroke::new(2.0, egui::Color32::from_rgb(255, 64, 64)));
+                                painter.line_segment([egui::pos2(at.x, at.y - 22.0), egui::pos2(at.x, at.y - 8.0)], egui::Stroke::new(2.0, egui::Color32::from_rgb(255, 64, 64)));
+                                painter.line_segment([egui::pos2(at.x, at.y + 8.0), egui::pos2(at.x, at.y + 22.0)], egui::Stroke::new(2.0, egui::Color32::from_rgb(255, 64, 64)));
+                            }
+                        }
+                        None => {
+                            ui.label(tl!("Preparing the frame…"));
+                            ctx.request_repaint_after(Duration::from_millis(200));
+                        }
+                    }
+                } else {
+                    ui.weak(tl!("Open a sequence to queue instructions."));
+                }
+                ui.horizontal(|ui| {
+                    match (app.clickchat.video_edit_pin, app.clickchat.video_edit_pin_frame_sec) {
+                        (Some((x, y)), Some(sec)) => {
+                            ui.label(tlf!("Pinpoint {x}, {y} at {time}", x = format!("{x:.3}"), y = format!("{y:.3}"), time = fmt_time(sec)));
+                            if ui.button(tl!("Clear pinpoint")).clicked() {
+                                app.clickchat.video_edit_pin = None;
+                                app.clickchat.video_edit_pin_frame_sec = None;
+                            }
+                        }
+                        _ => {
+                            ui.weak(tl!("No pinpoint marked."));
+                        }
+                    }
+                });
+                ui.separator();
+                ui.strong(tl!("Instruction"));
+                ui.add(
+                    egui::TextEdit::multiline(&mut app.clickchat.video_edit_instruction)
+                        .desired_rows(5)
+                        .desired_width(f32::INFINITY)
+                        .hint_text(tl!("Describe exactly what to replace or fix, and what must stay unchanged.")),
+                );
+                ui.separator();
+                ui.strong(tl!("Reference image (optional)"));
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut app.clickchat.video_edit_reference_image)
+                            .desired_width((ui.available_width() - 190.0).max(180.0))
+                            .hint_text(tl!("Path to a reference image")),
+                    );
+                    if ui.button(tl!("Choose reference image")).clicked() {
+                        app.pick_ui_file_dialog(
+                            FileDialog::open_file(tl!("Reference image"), &["png", "jpg", "jpeg", "webp", "bmp"]),
+                            |app, paths| {
+                                if let Some(path) = paths.into_iter().next() {
+                                    app.clickchat.video_edit_reference_image = path;
+                                }
+                                app.clickchat.video_edit_window_open = true;
+                            },
+                        );
+                    }
+                    if !app.clickchat.video_edit_reference_image.is_empty() && ui.button(tl!("Clear")).clicked() {
+                        app.clickchat.video_edit_reference_image.clear();
+                    }
+                });
+                ui.weak(tl!("Your agent generates the replacement clip and returns it to the timeline. Originals are not overwritten."));
+                ui.separator();
+                let instruction = app.clickchat.video_edit_instruction.trim().to_owned();
+                let reference = app.clickchat.video_edit_reference_image.trim().to_owned();
+                let pinpoint = app.clickchat.video_edit_pin.zip(app.clickchat.video_edit_pin_frame_sec);
+                let can_queue = target.is_some() && (mode.0 == "motion-flf" || !instruction.is_empty() || !reference.is_empty() || pinpoint.is_some());
+                if ui.add_enabled(can_queue, egui::Button::new(tl!("Queue Muse video edit"))).clicked() {
+                    if let Some((start, end, clip_ids, track)) = target.clone() {
+                        let first_image = match previous {
+                            Some((clip_id, prev_end)) => json!({
+                                "source": "previous_clip_last_frame",
+                                "clip_id": clip_id,
+                                "timeline_sec": (prev_end - frame_sec).max(0.0),
+                            }),
+                            None => json!({
+                                "source": "target_first_frame",
+                                "clip_id": clip_ids.first().copied(),
+                                "timeline_sec": start,
+                            }),
+                        };
+                        let last_image = match next {
+                            Some((clip_id, next_start)) => json!({
+                                "source": "next_clip_first_frame",
+                                "clip_id": clip_id,
+                                "timeline_sec": next_start,
+                            }),
+                            None => json!({
+                                "source": "target_last_frame",
+                                "clip_id": clip_ids.last().copied(),
+                                "timeline_sec": (end - frame_sec).max(start),
+                            }),
+                        };
+                        let pinpoint_text = match pinpoint {
+                            Some(((x, y), sec)) => format!(" Pinpoint: normalized x={x:.3}, y={y:.3} on the frame at {sec:.2}s; the marked spot is the exact person/object/hand to fix."),
+                            None => String::new(),
+                        };
+                        let prompt = format!(
+                            "Muse video edit ({mode_label}) for {start:.2}s-{end:.2}s only. Instruction: {instruction}. Reference image: {reference}.{pinpoint_text} For motion-flf, regenerate the wrong-motion segment with FLF: use the previous clip's last frame as the first image and the next clip's first frame as the last image, matching the target duration and joining both neighbours without a jump. Keep everything outside the target, the original audio, and the original files unchanged; return the generated clip on the timeline and verify the boundary frames before reporting done.",
+                            mode_label = mode.1,
+                            instruction = if instruction.is_empty() { "(regenerate the motion so it joins the neighbouring clips naturally)" } else { &instruction },
+                            reference = if reference.is_empty() { "(none)" } else { &reference },
+                        );
+                        let body = json!({
+                            "kind": "clip-gen",
+                            "prompt": prompt,
+                            "commands": [format!("Muse video edit: {}", mode.1)],
+                            "command_details": [{"text": prompt, "range": {"in_sec": start, "out_sec": end}, "clip_ids": clip_ids}],
+                            "project": app.session.path,
+                            "sequence": seq_id.map(|id| id.0),
+                            "range": {"in_sec": start, "out_sec": end, "fps": fps},
+                            "selection": {"clip_ids": clip_ids},
+                            "context": {"playhead_sec": seq_in.unwrap_or(start)},
+                            "panel_language": i18n::code(panel_lang(app)),
+                            "muse_video_edit": {
+                                "mode": mode.0,
+                                "instruction": instruction,
+                                "pinpoint": match pinpoint {
+                                    Some(((x, y), sec)) => json!({"x": x, "y": y, "frame_sec": sec}),
+                                    None => Value::Null,
+                                },
+                                "reference_image": if reference.is_empty() { Value::Null } else { json!(reference) },
+                                "target": {
+                                    "range_in_sec": start,
+                                    "range_out_sec": end,
+                                    "duration_sec": end - start,
+                                    "clip_ids": clip_ids,
+                                    "video_track_index": track,
+                                },
+                                "flf": {
+                                    "first_image": first_image,
+                                    "last_image": last_image,
+                                    "regenerate_duration_sec": end - start,
+                                },
+                            },
+                        });
+                        let tx = app.clickchat.sender();
+                        spawn(tx, move || {
+                            let result = http("POST", "/editor/jobs", Some(&body))
+                                .and_then(|v| v.get("id").and_then(Value::as_str).map(str::to_owned).ok_or_else(|| "The job has no id".to_owned()));
+                            Event::JobCreated { prompt, kind: "clip-gen".into(), camera_signature: String::new(), result }
+                        });
+                        app.clickchat.status = tl!("Queued. Tell your agent in chat to pick it up.").into();
+                        app.clickchat.video_edit_window_open = false;
+                    }
+                }
+            });
+        if !open {
+            app.clickchat.video_edit_window_open = false;
+        }
+    });
+}
+
+/// Draw the comparison window when open, from the app level so the
+/// header button works even with the ClickChat panel closed.
+pub fn show_camera_window_if_open(app: &mut FilmcraftApp, ui: &mut egui::Ui) {
+    if !app.clickchat.camera_window_open {
+        return;
+    }
+    let lang = panel_lang(app);
+    i18n::in_lang(lang, || {
+        let seq = app.session.active_sequence().cloned();
+        let seq_id = app.session.state.active_sequence;
+        let selection: Vec<u64> = app.session.state.selection.iter().map(|c| c.0).collect();
+        let seq_in = seq.as_ref().and_then(|s| s.mark_in).map(|t| t.0 as f64 / 254_016_000_000.0);
+        let seq_out = seq.as_ref().and_then(|s| s.mark_out).map(|t| t.0 as f64 / 254_016_000_000.0);
+        let fps = seq.as_ref().map(|s| s.settings.frame_rate.as_f64()).unwrap_or(0.0);
+        let mut overlap_clips: Vec<u64> = Vec::new();
+        if let (Some(seq), Some(a)) = (&seq, seq_in) {
+            let b = seq_out.unwrap_or(f64::MAX);
+            for track in seq.video_tracks.iter().chain(seq.audio_tracks.iter()) {
+                for item in &track.items {
+                    let start = item.start.0 as f64 / 254_016_000_000.0;
+                    let end = start + item.duration.0 as f64 / 254_016_000_000.0;
+                    if start < b && end > a && !overlap_clips.contains(&item.id.0) {
+                        overlap_clips.push(item.id.0);
+                    }
+                }
+            }
+        }
+        show_camera_window(app, ui, seq_id, seq_in, seq_out, &selection, &overlap_clips, fps);
+    });
+}
+
 fn show_panel(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: egui::Rect, salt: &'static str) {
+    // The whole panel scrolls as one: on a 1080p screen the agent
+    // connection, instruction and Execute sections together are
+    // taller than the panel, and without this the Execute button
+    // sits below the fold with no way to reach it. The job list is
+    // part of the same scroll (no nested scroll area to trap the
+    // wheel).
+    let mut body = super::padded_body(ui, rect);
+    egui::ScrollArea::vertical()
+        .id_salt(("clickchat.panel", salt))
+        .auto_shrink([false, false])
+        .show(&mut body, |ui| {
+            show_panel_content(app, ui, salt);
+        });
+}
+
+fn show_panel_content(app: &mut FilmcraftApp, ui: &mut egui::Ui, salt: &'static str) {
     poll_bridge(app, ui.ctx());
     let seq = app.session.active_sequence().cloned();
     let seq_id = app.session.state.active_sequence;
@@ -1098,8 +1946,6 @@ fn show_panel(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: egui::Rect, salt:
         _ => Vec::new(),
     };
     let has_target = seq_in.is_some() || !selection.is_empty();
-
-    let ui = &mut super::padded_body(ui, rect);
 
     // --- One status line: version, bridge, agent -------------------------
     ui.horizontal(|ui| {
@@ -1146,11 +1992,55 @@ fn show_panel(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: egui::Rect, salt:
     // The user tells their agent the code once; the agent keeps the
     // issued token and connects directly, no SSH into this PC.
     ui.separator();
-    ui.strong(tl!("Agent connection"));
+    // Paired: one line only, details behind Agent settings, so the
+    // job list is not pushed off the panel. Unpaired (first run)
+    // stays expanded: a new user needs the explanation.
+    let paired = !app.clickchat.paired_agents.is_empty();
+    if paired && !app.clickchat.agent_settings_open {
+        ui.horizontal(|ui| {
+            let names = app.clickchat.paired_agents.iter().map(|(_, n)| n.clone()).collect::<Vec<_>>().join(", ");
+            ui.label(tlf!("{name} connected", name = names));
+            if ui.small_button(tl!("Agent settings")).clicked() {
+                app.clickchat.agent_settings_open = true;
+            }
+        });
+    } else {
+    ui.horizontal(|ui| {
+        ui.strong(tl!("Agent connection"));
+        if paired && ui.small_button(tl!("Collapse")).clicked() {
+            app.clickchat.agent_settings_open = false;
+        }
+    });
     ui.weak(tlf!(
         "The bridge is receiving connections on port {port} from this computer and other devices.",
         port = bridge_port()
     ));
+    // First connection in one click: copy a ready-made message for
+    // the agent's chat (skill file locations, pairing code, steps)
+    // instead of making a new user assemble it from the guide.
+    ui.horizontal(|ui| {
+    if ui.button(tl!("Copy connection instructions for your agent")).clicked() {
+        let exe_dir = std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(std::path::Path::to_path_buf))
+            .unwrap_or_default();
+        let message = agent_connect_message(
+            i18n::code(panel_lang(app)) == "ko",
+            app.clickchat.pairing_code.as_deref(),
+            app.clickchat.pairing_allow_remote,
+            bridge_port(),
+            &exe_dir.join("AGENT_SKILL.md").display().to_string(),
+            &exe_dir.join("AGENT_SKILL_PERSONAL.md").display().to_string(),
+        );
+        ui.ctx().copy_text(message);
+        app.clickchat.connect_instructions_copied = true;
+        app.clickchat.status = tl!("Copied. Paste it into your agent's chat.").into();
+    }
+    if app.clickchat.connect_instructions_copied {
+        ui.weak(tl!("Copied"));
+    }
+    });
+    ui.weak(tl!("Paste the copied message into your agent's chat to connect."));
     if let Some(code) = app.clickchat.pairing_code.clone() {
         ui.label(tl!("New agent pairing"));
         ui.weak(tl!("Tell your agent this pairing code:"));
@@ -1195,6 +2085,7 @@ fn show_panel(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: egui::Rect, salt:
                 Event::AgentInfo(http("POST", "/editor/pairing", Some(&json!({"revoke_agent_id": id}))))
             });
         }
+    }
     }
     ui.separator();
 
@@ -1350,7 +2241,7 @@ fn show_panel(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: egui::Rect, salt:
             spawn(tx, move || {
                 let result = http("POST", "/editor/jobs", Some(&body))
                     .and_then(|v| v.get("id").and_then(Value::as_str).map(str::to_owned).ok_or_else(|| "The job has no id".to_owned()));
-                Event::JobCreated { prompt, kind: "edit-ops".into(), result }
+                Event::JobCreated { prompt, kind: "edit-ops".into(), camera_signature: String::new(), result }
             });
             app.clickchat.commands.clear();
             app.clickchat.instruction.clear();
@@ -1516,12 +2407,11 @@ fn show_panel(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: egui::Rect, salt:
             }
         });
     }
-    let queue_height = ui.available_height().max(80.0);
     let mut revert_request: Option<String> = None;
-    egui::ScrollArea::vertical()
-        .id_salt(("clickchat.queue", salt))
-        .max_height(queue_height)
-        .show(ui, |ui| {
+    let mut cancel_request: Option<String> = None;
+    let mut delete_request: Option<String> = None;
+    {
+            let ui = &mut *ui;
             if app.clickchat.jobs.is_empty() {
                 ui.weak(tl!("No jobs in the queue"));
             }
@@ -1540,14 +2430,26 @@ fn show_panel(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: egui::Rect, salt:
                 if !shown {
                     continue;
                 }
-                let state_label = match class {
+                let state_label = if job.state == "cancelled" {
+                    tl!("Cancelled")
+                } else { match class {
                     JobClass::Running => tl!("Running"),
                     JobClass::Done => tl!("Done"),
                     JobClass::Failed => tl!("Failed"),
-                };
-                let first_line = job.prompt.lines().next().unwrap_or_default().to_owned();
+                } };
+                // Truncate so the per-job buttons stay inside the
+                // panel: with a long prompt they used to be pushed
+                // off the right edge, so one waiting job out of
+                // many could not be cancelled or deleted at all.
+                let first_line: String = job.prompt.lines().next().unwrap_or_default().chars().take(48).collect();
                 let header = ui.horizontal(|ui| {
                     ui.strong(format!("[{state_label}]"));
+                    if class == JobClass::Running && ui.small_button(tl!("Cancel job")).clicked() {
+                        cancel_request = Some(job.id.clone());
+                    }
+                    if class != JobClass::Running && !job.previewing && ui.small_button(tl!("Delete job")).clicked() {
+                        delete_request = Some(job.id.clone());
+                    }
                     ui.label(first_line);
                     if class != JobClass::Running && !awaiting_apply(job) && !job.previewing {
                         let label = if job.expanded { tl!("Hide") } else { tl!("Details") };
@@ -1619,7 +2521,26 @@ fn show_panel(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: egui::Rect, salt:
                 }
                 ui.separator();
             }
+    }
+    if let Some(id) = cancel_request {
+        let tx = app.clickchat.sender();
+        spawn(tx, move || {
+            let result = http("POST", &format!("/editor/jobs/{id}/cancel"), Some(&json!({})));
+            Event::JobCancelled { id, result }
         });
+    }
+    if let Some(id) = delete_request {
+        // Delete just this finished job: hide it now, and clear it
+        // in the bridge so it cannot return on the next sync. The
+        // bridge refuses pending/running ids, so a job that
+        // restarted in the meantime is safe.
+        app.clickchat.dismissed_ids.push(id.clone());
+        app.clickchat.jobs.retain(|j| j.id != id);
+        let tx = app.clickchat.sender();
+        spawn(tx, move || {
+            Event::JobsCleared(http("POST", "/editor/jobs/clear-finished", Some(&json!({ "ids": [id] }))))
+        });
+    }
     if let Some(prompt) = revert_request {
         let first = prompt.lines().next().unwrap_or_default();
         app.clickchat.instruction = tlf!("Revert this edit: {prompt}", prompt = first);
@@ -1632,7 +2553,7 @@ fn show_panel(app: &mut FilmcraftApp, ui: &mut egui::Ui, rect: egui::Rect, salt:
 mod tests {
     use super::{
         ClickChatState, JobClass, JobRow, awaiting_apply, fmt_ago, fmt_ago_en, job_class, job_finished, job_fraction,
-        job_order, operation_allowed, panel_lang, operation_summary, queue_summary, split_commands,
+        job_order, operation_allowed, panel_lang, agent_connect_message, camera_look, camera_recommend, camera_signature, operation_summary, queue_summary, split_commands,
     };
     use crate::i18n;
 
@@ -1646,6 +2567,17 @@ mod tests {
         state.jobs_synced = true;
         let summary = queue_summary(&state);
         assert_eq!((summary.total, summary.done, summary.error), (0, 0, 0), "after sync, the empty list is the truth");
+    }
+
+    #[test]
+    fn camera_signature_and_recommendation() {
+        assert_eq!(camera_signature("warm-film", 0.8, Some(1.0), Some(4.0)), camera_signature("warm-film", 0.80, Some(1.0), Some(4.0)));
+        assert_ne!(camera_signature("warm-film", 0.8, Some(1.0), Some(4.0)), camera_signature("warm-film", 0.7, Some(1.0), Some(4.0)));
+        let dark = crate::frames::Rgba { w: 4, h: 4, px: vec![20, 20, 30, 255].repeat(16) };
+        assert_eq!(camera_recommend(&dark), [3, 0]);
+        let looked = camera_look(&dark, 3, 0.8);
+        assert_eq!(looked.px.len(), dark.px.len());
+        assert_ne!(looked.px, dark.px);
     }
 
     #[test]
@@ -1726,18 +2658,32 @@ mod tests {
         assert!(job_finished(&no_ops));
     }
 
+    #[test]
+    fn connect_message_carries_skill_paths_code_and_steps() {
+        let ko = agent_connect_message(true, Some("123456"), false, 8189, r"C:\FilmJanMang\AGENT_SKILL.md", r"C:\FilmJanMang\AGENT_SKILL_PERSONAL.md");
+        for needle in [r"C:\FilmJanMang\AGENT_SKILL.md", "AGENT_SKILL_PERSONAL.md", "beta/AGENT_SKILL.md", "123456", "8189", "127.0.0.1", "꺼져 있어", "/clickchat/pair", "/muse/ping"] {
+            assert!(ko.contains(needle), "ko message missing {needle}");
+        }
+        let en = agent_connect_message(false, None, true, 8189, "skill.md", "personal.md");
+        for needle in ["skill.md", "personal.md", "currently on", "/clickchat/pair", "Do not print"] {
+            assert!(en.contains(needle), "en message missing {needle}");
+        }
+    }
+
     /// The panel language follows its own preference, not the menus':
-    /// Korean by default even in an English interface, `app` follows
-    /// the interface, and a bad value falls back to Korean.
+    /// English by default, `app` follows the interface, and a bad
+    /// value falls back to English.
     #[test]
     fn panel_language_is_independent_of_the_interface() {
         let mut app = crate::FilmcraftApp::new(filmcraft_engine::Session::default(), &egui::Context::default());
+        assert_eq!(i18n::code(panel_lang(&app)), "en");
+        app.session.prefs.general.clickchat_language = "ko".into();
         assert_eq!(i18n::code(panel_lang(&app)), "ko");
         app.session.prefs.general.clickchat_language = "en".into();
         assert_eq!(panel_lang(&app), i18n::Lang::EN);
         app.session.prefs.general.clickchat_language = "app".into();
         assert_eq!(panel_lang(&app), i18n::lang());
         app.session.prefs.general.clickchat_language = "xx".into();
-        assert_eq!(i18n::code(panel_lang(&app)), "ko");
+        assert_eq!(i18n::code(panel_lang(&app)), "en");
     }
 }

@@ -17,6 +17,7 @@ Editor side (loopback only):
   POST /editor/jobs            create job
   POST /editor/restart         restart the bridge process, releasing
                                the connected agent (stuck-connection fix)
+  POST /editor/jobs/<id>/cancel     cancel a pending/running job
   POST /editor/jobs/clear-finished  {ids} delete those finished jobs
                                for good (pending/running are kept), so
                                cleared jobs do not return after restart
@@ -191,7 +192,7 @@ def clear_finished_jobs(ids):
         if not isinstance(job_id, str) or not job_id.isalnum():
             continue
         job = load_json(job_path(job_id))
-        if not job or job.get("state") not in ("done", "error"):
+        if not job or job.get("state") not in ("done", "error", "cancelled"):
             continue
         shutil.rmtree(JOBS / job_id, ignore_errors=True)
         if not (JOBS / job_id).exists():
@@ -577,6 +578,9 @@ class Handler(BaseHTTPRequestHandler):
             "selection": body.get("selection"),
             "context": body.get("context") or {},
             "panel_language": body.get("panel_language"),
+            "command_details": body.get("command_details") or [],
+            "camera_preset": body.get("camera_preset"),
+            "muse_video_edit": body.get("muse_video_edit"),
             "result": None,
             "error": None,
             "progress": None,
@@ -683,6 +687,17 @@ class Handler(BaseHTTPRequestHandler):
             return self.editor_restart()
         if path == "/editor/jobs":
             return self.create_job()
+        if path.startswith("/editor/jobs/") and path.endswith("/cancel"):
+            job_id = path[len("/editor/jobs/"):-len("/cancel")]
+            with lock:
+                job = load_json(job_path(job_id))
+                if not job:
+                    return self.send_json({"error": "no such job"}, 404)
+                if job["state"] in ("pending", "running"):
+                    job["state"] = "cancelled"
+                    job["updated"] = time.time()
+                    atomic_write_json(job_path(job_id), job)
+            return self.send_json({"id": job_id, "state": job["state"]})
         if path == "/editor/jobs/clear-finished":
             body = self.read_json()
             if body is None:
@@ -769,6 +784,8 @@ class Handler(BaseHTTPRequestHandler):
                 job = load_json(job_path(job_id))
                 if not job:
                     return self.send_json({"error": "no such job"}, 404)
+                if job["state"] == "cancelled":
+                    return self.send_json({"error": "job is cancelled"}, 409)
                 job["state"] = "error" if body.get("error") else "done"
                 if job["state"] == "done":
                     job["progress"] = 1.0

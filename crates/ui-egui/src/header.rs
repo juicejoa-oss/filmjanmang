@@ -159,6 +159,40 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, _cx: &mut BodyCx<'_>) {
             if show_menu_bar {
                 MenuBarUi::new(&app.menu_bar).show(ui);
             }
+            // Small camera-look button right of Help: freeze the
+            // playhead frame and compare looks in a wide window.
+            // Our own buttons follow the ClickChat panel language,
+            // not the menu (interface) language.
+            let panel = crate::panels::clickchat::panel_lang(app);
+            let (camera_label, camera_tip, video_edit_label, video_edit_tip) = crate::i18n::in_lang(panel, || {
+                (
+                    tl!("Camera presets").to_string(),
+                    tl!("Compare looks on the current frame, then apply to the range.").to_string(),
+                    tl!("Muse video edit").to_string(),
+                    tl!("Replace a person, background, or part, or regenerate wrong motion with FLF.").to_string(),
+                )
+            });
+            let camera = Button::new(camera_label)
+                .tooltip(camera_tip)
+                .enabled(project_open)
+                .automation_key("header.cameraPresets")
+                .show(ui);
+            if clicked(&camera) && project_open {
+                app.set_mode(Mode::Edit);
+                crate::panels::clickchat::open_camera_window(app);
+            }
+            // Muse video edit, right beside Camera presets: replace
+            // a person/background/part, or regenerate a wrong-motion
+            // range with FLF between the neighbouring clips' frames.
+            let video_edit = Button::new(video_edit_label)
+                .tooltip(video_edit_tip)
+                .enabled(project_open)
+                .automation_key("header.museVideoEdit")
+                .show(ui);
+            if clicked(&video_edit) && project_open {
+                app.set_mode(Mode::Edit);
+                crate::panels::clickchat::open_video_edit_window(app);
+            }
         },
         |ui, _| {
             let mut guard = app.borrow_mut();
@@ -166,10 +200,20 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, _cx: &mut BodyCx<'_>) {
             let ctx = ui.ctx().clone();
             // Support / channel links (user decision 2026-12-18): blue
             // Ko-fi button and red YouTube button replace the old
-            // ClickChat header button.
+            // ClickChat header button. Their tooltips are ours, so
+            // they follow the ClickChat panel language too.
+            let panel = crate::panels::clickchat::panel_lang(app);
+            let (kofi_tip, youtube_tip, muse_open_tip, muse_close_tip) = crate::i18n::in_lang(panel, || {
+                (
+                    tl!("Support on Ko-fi").to_string(),
+                    tl!("Janmang Muse Lab on YouTube").to_string(),
+                    tl!("Open the Muse web page beside the editor").to_string(),
+                    tl!("Close the Muse web page").to_string(),
+                )
+            });
             let kofi = Button::new("Ko-fi")
                 .variant(Variant::PRIMARY)
-                .tooltip(tl!("Support on Ko-fi").to_string())
+                .tooltip(kofi_tip)
                 .automation_key("header.kofi")
                 .show(ui);
             if clicked(&kofi) {
@@ -177,7 +221,7 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, _cx: &mut BodyCx<'_>) {
             }
             let youtube = Button::new("YouTube")
                 .variant(Variant::DANGER)
-                .tooltip(tl!("Janmang Muse Lab on YouTube").to_string())
+                .tooltip(youtube_tip)
                 .automation_key("header.youtube")
                 .show(ui);
             if clicked(&youtube) {
@@ -187,8 +231,8 @@ pub fn show(app: &mut FilmcraftApp, ui: &mut egui::Ui, _cx: &mut BodyCx<'_>) {
             // resizable window only (never in the mini window), so the
             // user can log in and chat beside the editor.
             if app.clickchat_mini_allowed {
-                let tip = if app.clickchat_web_open { tl!("Close the Muse web page") } else { tl!("Open the Muse web page beside the editor") };
-                let muse = Button::new("Muse").tooltip(tip.to_string()).automation_key("header.clickchatWeb").show(ui);
+                let tip = if app.clickchat_web_open { muse_close_tip } else { muse_open_tip };
+                let muse = Button::new("Muse").tooltip(tip).automation_key("header.clickchatWeb").show(ui);
                 if clicked(&muse) {
                     app.clickchat_web_open = !app.clickchat_web_open;
                 }

@@ -17,11 +17,12 @@ to redo.
 
 ## Download
 
-**[⬇ Download FilmJanMang 0.4.9 for Windows (free)](https://github.com/juicejoa-oss/filmjanmang/releases/download/v0.4.9/FilmJanMang-0.4.9-beta-setup.exe)**
+**[⬇ Download FilmJanMang 0.5.0 for Windows (free)](https://github.com/juicejoa-oss/filmjanmang/releases/download/v0.5.0/FilmJanMang-0.5.0-setup.exe)**
 
 The installer is unsigned, so SmartScreen may warn: **More info → Run
 anyway**. Per-user install, no admin rights. Mac version comes later,
-separately.
+separately. If installing over an older version errors, uninstall the
+old version first, then install — your personal agent skill file is kept.
 
 Watch the 2-minute explainer — *Your AI Agent Is Editing Video the Hard
 Way*:
@@ -33,18 +34,19 @@ Full demo (Korean): https://youtu.be/WxRoXDUpQc8
 
 1. Open your video. The ClickChat panel on the right starts a local
    bridge automatically (green dot = ready). No Python install needed.
-   The panel starts in Korean — switch it to English with the language
+   The panel starts in English. Korean and Spanish are in the language
    selector at the top of the panel.
 2. If the panel says agents cannot use this window yet, click
    **"Open AI agent permission settings"** at the top of the ClickChat
    panel (under the language selector) and turn permission on yourself.
    The agent cannot turn it on for you.
-3. Pair your agent: the panel shows a 6-digit pairing code. In your
-   agent's chat, give it the code and this file:
-   [`AGENT_SKILL.md`](beta/AGENT_SKILL.md) — attach the file or paste
-   its link. The same file ships in the install folder. The code
-   rotates after pairing; later connections use the issued token.
-   Bridge work needs no SSH.
+3. Pair your agent: click **"Copy connection instructions for your
+   agent"** in the panel and paste the result into your agent's chat.
+   It carries the skill file paths, the 6-digit pairing code, and the
+   steps, so there is nothing to hunt for. (The skill file is also
+   here: [`AGENT_SKILL.md`](beta/AGENT_SKILL.md).) The code rotates
+   after pairing; later connections use the issued token. Bridge work
+   needs no SSH.
 4. Point and fix: mark a range with the I/O keys (or select a clip), write
    the instruction in the panel, press Run, then tell your agent in chat
    to claim the job. There is no always-on watcher — the agent picks up
@@ -53,6 +55,16 @@ Full demo (Korean): https://youtu.be/WxRoXDUpQc8
    *"Edit the videos in this folder, add captions, cut the silence. Don't
    overwrite originals; save to a result folder."* Jobs queue up in order
    and run while you are away; progress and failures show in the panel.
+
+New in 0.5.0: **Muse video edit with pinpoint** — select a range,
+open the button next to Camera presets, and click the exact person or
+object on the frame; person/background swap, object removal, hand
+fixes, or regenerating a bad middle segment pinned to the neighbouring
+clips' boundary frames go to your agent as one queued job. The
+**Camera presets compare window** shows camera looks side by side on
+one frame (original plus two suggested looks pinned, the rest updating
+live with the strength slider) before you apply one to a range. Jobs
+can be cancelled or deleted one by one in the job list.
 
 Results auto-apply with no review gate. If you do not like a fix, point at
 that part and tell the agent to revert just that part, or press Ctrl+Z
@@ -98,7 +110,7 @@ The install folder contains two skill files:
 ## Language
 
 Menu language and ClickChat panel/agent language are separate.
-Panel: English / Korean / Spanish. Default menu English, panel Korean.
+Panel: English / Korean / Spanish. Default menu and panel English.
 
 ## Repository layout
 

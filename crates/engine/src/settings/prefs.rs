@@ -13,8 +13,8 @@ pub struct GeneralPrefs {
     pub interface_language: String,
     /// ClickChat panel language, independent of the interface language:
     /// one of the interface codes, or `app` (follow the interface).
-    /// Korean by default, so the menus can stay English while the panel
-    /// reads Korean.
+    /// English by default for overseas users; the panel language
+    /// stays independent of the interface language.
     pub clickchat_language: String,
     /// "At Startup": `showHome` (the Home page with no project open), `openMostRecent`, `emptyProject`.
     pub at_startup: String,
@@ -49,7 +49,7 @@ impl Default for GeneralPrefs {
     fn default() -> Self {
         Self {
             interface_language: "system".into(),
-            clickchat_language: "ko".into(),
+            clickchat_language: "en".into(),
             at_startup: "showHome".into(),
             when_opening_project: "showOpenDialog".into(),
             bins_double_click: "openInPlace".into(),

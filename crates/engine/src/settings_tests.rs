@@ -129,14 +129,14 @@ fn interface_language_defaults_to_the_system_language() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
-/// ClickChat's panel language is its own preference: Korean by default
-/// (menus can stay English), `app` follows the interface, and the two
+/// ClickChat's panel language is its own preference: English by default
+/// (overseas-first), `app` follows the interface, and the two
 /// choices never overwrite each other.
 #[test]
-fn clickchat_language_defaults_to_korean_and_is_independent() {
-    assert_eq!(Preferences::default().general.clickchat_language, "ko");
+fn clickchat_language_defaults_to_english_and_is_independent() {
+    assert_eq!(Preferences::default().general.clickchat_language, "en");
     let old = Preferences::from_value(json!({"general": {"interfaceLanguage": "en"}}));
-    assert_eq!(old.general.clickchat_language, "ko", "older preferences gain the default");
+    assert_eq!(old.general.clickchat_language, "en", "older preferences gain the default");
     let dir = tmp_dir("clickchat-language");
     let path = dir.join("preferences.json");
     let mut s = Session { prefs_path: Some(path.clone()), ..Session::default() };

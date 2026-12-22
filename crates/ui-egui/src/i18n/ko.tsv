@@ -3821,6 +3821,9 @@
 	Running {running} · Waiting {pending} · Done {done} · Failed {error}	진행 중 {running} · 대기 {pending} · 완료 {done} · 실패 {error}
 	Go to full window	전체화면 가기
 	Agent connection	에이전트 연결
+	Copy connection instructions for your agent	에이전트에게 줄 연결 명령 복사
+	Paste the copied message into your agent's chat to connect.	복사한 문장을 에이전트 채팅에 붙여넣으면 연결됩니다.
+	Copied. Paste it into your agent's chat.	복사했어요. 에이전트 채팅에 붙여넣으세요.
 	Connected agent: {name}	연결된 에이전트: {name}
 	Last seen {seconds} seconds ago	마지막 확인 {seconds}초 전
 	Waiting for agent {name} to connect…	에이전트 {name} 연결 기다리는 중…
@@ -3920,3 +3923,51 @@
 	No paired agents yet.	아직 페어링된 에이전트가 없습니다.
 	Paired agents	페어링된 에이전트
 	Revoke	해제
+	Camera presets	카메라 프리셋
+	Compare looks on the current frame, then apply to the range.	현재 프레임으로 룩을 비교하고 구간에 적용하세요.
+	AI recommendations	AI 추천
+	Original	원본
+	Preview is approximate; your agent does the final processing.	미리보기는 근사치예요. 최종 처리는 에이전트가 합니다.
+	Preparing the frame…	프레임 준비 중…
+	Apply this look to the range	이 룩을 구간에 적용
+	Already queued.	이미 대기 중이에요.
+	Range {start} → {end} · Frame {frame}	구간 {start} → {end} · 프레임 {frame}
+	Range {start} → to the end · Frame {frame}	구간 {start} → 끝까지 · 프레임 {frame}
+	Selected clips: {count} · Frame {frame}	선택한 클립 {count}개 · 프레임 {frame}
+	Agent settings	에이전트 설정
+	{name} connected	{name} 연결됨
+	Collapse	접기
+	Cancel job	작업 취소
+	Job cancelled.	작업을 취소했어요.
+	Queued. Tell your agent in chat to pick it up.	큐에 넣었어요. 채팅으로 에이전트에게 가져가라고 하세요.
+	Point at a range (I/O) or select a clip first.	먼저 구간(I/O)을 찍거나 클립을 선택하세요.
+	Replace a person, background, or part, or regenerate wrong motion with FLF.	인물·배경·부분을 교체하거나 잘못된 동작을 FLF로 재생성합니다.
+	Target {start} → {end} · {count} clip(s)	대상 {start} → {end} · 클립 {count}개
+	What should change?	무엇을 바꿀까요?
+	Person replacement	인물교체
+	Background replacement	배경교체
+	Partial edit	부분수정
+	Fix wrong motion (FLF regeneration)	잘못된 동작 수정 (FLF 재생성)
+	FLF: the previous clip's last frame becomes the first image, and the next clip's first frame becomes the last image.	FLF: 앞 클립의 끝 프레임이 첫 이미지가 되고, 뒤 클립의 첫 프레임이 끝 이미지가 됩니다.
+	First image: previous clip {clip} last frame at {time}	첫 이미지: 앞 클립 {clip}의 끝 프레임 ({time})
+	No previous clip: the target's first frame is used as the first image.	앞 클립이 없어 대상의 첫 프레임을 첫 이미지로 씁니다.
+	Last image: next clip {clip} first frame at {time}	끝 이미지: 뒤 클립 {clip}의 첫 프레임 ({time})
+	No next clip: the target's last frame is used as the last image.	뒤 클립이 없어 대상의 끝 프레임을 끝 이미지로 씁니다.
+	Instruction	지시
+	Describe exactly what to replace or fix, and what must stay unchanged.	무엇을 교체·수정할지, 무엇은 그대로 둘지 정확히 적어주세요.
+	Reference image (optional)	참조이미지 (선택)
+	Path to a reference image	참조이미지 경로
+	Choose reference image	참조이미지 고르기
+	Reference image	참조이미지
+	Your agent generates the replacement clip and returns it to the timeline. Originals are not overwritten.	에이전트가 교체 클립을 생성해 타임라인에 돌려놓습니다. 원본은 덮어쓰지 않습니다.
+	Queue Muse video edit	뮤즈 영상수정 작업 넣기
+	Muse video edit	뮤즈 영상수정
+	Pinpoint (optional)	핀포인트 (선택)
+	Recommended frames from the target are shown first. Pick a frame, then click the preview to mark the exact spot to fix; click again to move the marker.	대상 구간의 추천 프레임을 먼저 보여줍니다. 프레임을 고른 뒤 미리보기를 클릭해 고칠 지점을 찍으세요. 다시 클릭하면 마커가 이동합니다.
+	Start	시작
+	Middle	중간
+	End	끝
+	Pinpoint {x}, {y} at {time}	핀포인트 {x}, {y} · {time} 프레임
+	Clear pinpoint	핀포인트 지우기
+	No pinpoint marked.	찍힌 핀포인트가 없습니다.
+	Delete job	작업 삭제

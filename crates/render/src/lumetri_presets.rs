@@ -52,7 +52,7 @@ impl LumetriPreset {
 }
 
 /// The preset folders in Effects panel order.
-pub const FOLDERS: [&str; 4] = ["Cinematic", "Film Emulation", "Monochrome", "Technical"];
+pub const FOLDERS: [&str; 5] = ["AI Post", "Cinematic", "Film Emulation", "Monochrome", "Technical"];
 
 fn fl(v: f64) -> ParamValue {
     ParamValue::Float(v)
@@ -73,6 +73,53 @@ fn curve(points: &[[f32; 2]]) -> ParamValue {
 pub fn presets() -> Vec<LumetriPreset> {
     let p = |folder, name, description, params| LumetriPreset { folder, name, description, params };
     vec![
+        // ---- AI Post: one-click cleanup for AI-generated video (plastic texture, harsh
+        // contrast and over-sharpening), then camera/film tones. Values are the starting
+        // points measured on H3 footage on 2026-12-20; grain, halation and deflicker need
+        // their own effects and are not faked here.
+        p(
+            "AI Post",
+            "Natural Photo",
+            "Softens the plastic AI look: less sharpening and contrast, lifted blacks",
+            vec![("sharpen", fl(-35.0)), ("contrast", fl(-7.0)), ("saturation", fl(95.0)), ("blacks", fl(6.0)), ("whites", fl(-6.0)), ("faded_film", fl(8.0))],
+        ),
+        p(
+            "AI Post",
+            "Warm Portrait Film",
+            "Warm skin tones and gentle contrast, like a portrait film stock",
+            vec![
+                ("temperature", fl(15.0)),
+                ("contrast", fl(-5.0)),
+                ("saturation", fl(92.0)),
+                ("faded_film", fl(20.0)),
+                ("shadow_tint", rgb(0.56, 0.5, 0.44)),
+                ("highlight_tint", rgb(0.58, 0.52, 0.44)),
+            ],
+        ),
+        p(
+            "AI Post",
+            "Cool Daylight Film",
+            "Clean, slightly cool daylight with fresh greens",
+            vec![("temperature", fl(-12.0)), ("tint", fl(-4.0)), ("contrast", fl(8.0)), ("saturation", fl(106.0)), ("shadow_tint", rgb(0.46, 0.54, 0.52))],
+        ),
+        p(
+            "AI Post",
+            "Night Neon",
+            "Blue shadows and punchy contrast for night scenes (halation comes later)",
+            vec![("temperature", fl(-8.0)), ("contrast", fl(18.0)), ("saturation", fl(95.0)), ("shadow_tint", rgb(0.42, 0.47, 0.62)), ("blacks", fl(-6.0))],
+        ),
+        p(
+            "AI Post",
+            "Faded Scan",
+            "Lifted, washed-out scan look with muted colour (grain comes later)",
+            vec![("faded_film", fl(45.0)), ("contrast", fl(-8.0)), ("saturation", fl(78.0)), ("blacks", fl(10.0)), ("whites", fl(-8.0))],
+        ),
+        p(
+            "AI Post",
+            "Gentle Vignette",
+            "Soft darkened edges that pull the eye to the centre",
+            vec![("vignette_amount", fl(-1.2)), ("vignette_midpoint", fl(45.0)), ("vignette_feather", fl(70.0)), ("contrast", fl(-3.0)), ("saturation", fl(96.0))],
+        ),
         // ---- Cinematic
         p(
             "Cinematic",

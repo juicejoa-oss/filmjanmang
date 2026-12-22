@@ -1085,6 +1085,8 @@ impl FilmcraftApp {
         {
             ctx.request_repaint_after(delay);
         }
+        panels::clickchat::show_camera_window_if_open(self, ui);
+        panels::clickchat::show_video_edit_window_if_open(self, ui);
         // Answers the input waiters and issues the screenshots of the pass.
         self.control_after_pass(&ctx);
     }

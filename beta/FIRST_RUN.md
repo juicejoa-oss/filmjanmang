@@ -1,34 +1,38 @@
-# 필름잔망 / FilmJanMang 0.4.9 베타 — 첫 실행 안내
+# 필름잔망 / FilmJanMang 0.5.0 — 첫 실행 안내
 
-폴더째 맡기면 에이전트가 편집하고, 사람은 검수만 하는 영상 편집
-프로그램입니다. 아직 베타 버전이라 완성품이 아닙니다. 막히는 지점을
-알려주시는 게 베타 테스트의 목적입니다.
+폴더째 맡기면 에이전트가 편집하고, 사람은 고칠 구간을 찍어
+지시하는 영상 편집 프로그램입니다. 아직 완성품은 아니니, 막히는
+지점을 알려주시면 다음 버전에 반영합니다.
 
 ## 시작하기
 
 1. FilmJanMang을 실행합니다. (설치 시 바탕화면/시작 메뉴 바로가기 생성)
 2. 영상을 열고 오른쪽 ClickChat 패널을 엽니다. 브리지는 자동으로
    시작됩니다. 패널 위쪽에 초록 점이 보이면 됩니다. Python을 따로
-   설치할 필요가 없습니다. 패널 언어를 바꾸려면 패널 위쪽의
+   설치할 필요가 없습니다. 패널은 처음에 영어로 열립니다. 패널 언어를 바꾸려면 패널 위쪽의
    "ClickChat 언어"에서 고르세요. 메뉴 언어와 따로 정할 수 있습니다.
    "다른 브리지가 포트를 쓰고 있어요"가 보이면 구버전 브리지
    프로그램이 떠 있는 것이니, 그것을 종료한 뒤 실행 버튼 아래
    "더보기"의 "브리지 다시 시작"을 누르세요. 에이전트 연결이
    엉켜 다른 에이전트가 못 붙으면 "더보기"의 "에이전트 연결
    끊기"로 해제하거나 "브리지 다시 시작"을 누르세요.
-3. 패널 위쪽에 "아직 AI 에이전트가 이 창을 사용할 수 없어요"가
-   보이면 "AI 에이전트 허용 설정 열기"를 눌러 허용을 직접 켜세요.
-   이 허용은 사용자가 직접 켜야 하며, 에이전트가 대신 켤 수
-   없습니다.
+3. 오른쪽 ClickChat 패널 위쪽, 언어 선택 바로 아래에 "아직 AI
+   에이전트가 이 창을 사용할 수 없어요"라는 노란 문구가 보이면,
+   그 옆의 작은 "AI 에이전트 허용 설정 열기" 버튼을 눌러 설정에서
+   허용을 직접 켜세요. ("더보기" 안에 있는 게 아닙니다.) 이 허용은
+   사용자가 직접 켜야 하며, 에이전트가 대신 켤 수 없습니다. 이
+   문구가 안 보이면 이미 허용된 상태입니다.
 4. 에이전트에게 연결을 시킵니다. 연결은 각 에이전트의 채팅에서
    합니다. 프로그램은 연결된 에이전트를 표시만 합니다.
 
 ## 에이전트 연결 — 페어링 코드
 
 ClickChat 패널 위쪽 "에이전트 연결"에 6자리 페어링 코드가
-보입니다. 에이전트 채팅에 이 코드를 알려주면 에이전트가 한 번
-페어링하고, 이후에는 발급된 토큰으로 바로 연결됩니다. 코드는
-페어링할 때마다 바뀝니다.
+보입니다. 처음 연결할 때는 그 위의 "에이전트에게 줄 연결 명령
+복사" 버튼을 한 번 누르고, 복사된 문장을 에이전트 채팅에
+붙여넣으세요. 스킬 파일 위치, 페어링 코드, 연결 절차가 한 번에
+들어 있습니다. 에이전트가 한 번 페어링하면 이후에는 발급된
+토큰으로 바로 연결됩니다. 코드는 페어링할 때마다 바뀝니다.
 
 ### Muse (클라우드 에이전트)
 Muse는 사용자 PC 안에 있지 않으므로, 먼저 패널에서 "다른
@@ -98,6 +102,23 @@ ClickChat 패널은 구간/클립 지목이 필요한 지시 전용입니다. �
    결과 폴더에 저장해줘"처럼 말하면 됩니다. 구간 지목이 필요 없는
    지시는 전부 채팅으로 하는 것이 원칙입니다.
 
+## 카메라 프리셋
+
+타임라인에서 원하는 프레임을 놓고 상단 Help 오른쪽의
+"Camera presets" 버튼을 누르세요. 비교 창에서 원본과 추천
+룩, 다른 룩을 한 번에 보고 강도를 조절한 뒤, 적용할 구간
+(I/O)을 찍고 고른 룩을 그 구간에만 적용합니다. 실제 처리는
+연결된 에이전트가 합니다.
+
+## 뮤즈 영상수정
+
+구간(I/O)을 찍거나 클립을 선택한 뒤 상단 "Camera presets" 옆의
+"뮤즈 영상수정" 버튼을 누르세요. 인물교체·배경교체·부분수정·
+잘못된 동작 수정(FLF 재생성) 중 하나를 고르고 지시와
+참조이미지를 넣으면 작업이 큐에 들어갑니다. FLF는 앞 클립의
+끝 프레임을 첫 이미지로, 뒤 클립의 첫 프레임을 끝 이미지로
+써서 구간을 재생성합니다. 실제 생성은 연결된 에이전트가 합니다.
+
 ## 피드백 보낼 때
 
 ClickChat 패널 실행 버튼 아래 "더보기" 안의 "진단 정보 복사" 버튼을 눌러 피드백 폼에
@@ -119,7 +140,7 @@ ClickChat 패널 실행 버튼 아래 "더보기" 안의 "진단 정보 복사" 
 
 ## 알려진 제한 사항
 
-- Windows 전용 베타입니다.
+- Windows 전용입니다.
 - 원본 영상 파일은 백업해 두고 테스트하세요.
 - 설치 파일에 코드 서명이 없어 처음 실행할 때 Windows SmartScreen
   경고("Windows의 PC 보호")가 뜰 수 있습니다. "추가 정보 → 실행"을
@@ -140,10 +161,12 @@ Windows 설정 → 앱 → FilmJanMang 제거. 큐 데이터는
 
 ---
 
-# FilmJanMang 0.4.9 Beta — First run (English summary)
+# FilmJanMang 0.5.0 — First run (English summary)
 
 FilmJanMang is a video editor where your own AI agent does the edit
-and you review it. This is a beta, Windows only. Back up originals.
+and you point at the exact range to fix. Windows only.
+Back up originals. The panel starts in English; change it with the
+language selector at the top of the panel.
 
 1. Launch FilmJanMang, open a video, open the ClickChat panel. The
    bridge starts automatically; no Python install is needed.
@@ -151,10 +174,12 @@ and you review it. This is a beta, Windows only. Back up originals.
    Integrations settings" and turn the allowance on yourself; an
    agent cannot turn it on for you.
 3. Pair your agent with the 6-digit code shown under "Agent
-   connection" in the ClickChat panel. Tell the agent the code in
-   its own chat and give it the bundled `AGENT_SKILL.md`; it pairs
-   once and keeps the issued token secret. The code changes after
-   every pairing.
+   connection" in the ClickChat panel. For the first connection,
+   press "Copy connection instructions for your agent" there once
+   and paste the copied message into your agent's chat; it carries
+   the skill file locations, the pairing code, and the connection
+   steps together. The agent pairs once and keeps the issued token
+   secret. The code changes after every pairing.
    - Muse (cloud / another device): turn on "Allow agents on
      other devices" in the panel first, and tell Muse the code
      plus this PC's Tailscale address. No SSH into the PC is
@@ -162,18 +187,19 @@ and you review it. This is a beta, Windows only. Back up originals.
      route. Allow the Windows Firewall prompt if it appears.
    - Local agents on the same PC: direct localhost access
      (`127.0.0.1:8189`); the other-devices allowance can stay off.
-3. The panel is for instructions that need pointing. Anything you
+4. The panel is for instructions that need pointing. Anything you
    can explain in words, just tell your agent in chat. Otherwise
    point at a range (I/O keys) or select a clip, write an instruction,
    press Execute, then tell your agent. Results come back as "Done"
-   and applies to the timeline immediately, shown as "Done". Play
+   and applies to the timeline immediately (no review step),
+   shown as "Done". Play
    it back; point at anything you dislike and ask for a revert or
    fix. Ctrl+Z also undoes. A result that edited nothing shows
    "Failed".
    Folder work is asked for in agent chat, not in the panel: tell
    your agent which folder and what to do, and that originals must
    not be overwritten.
-4. Feedback: press "Copy diagnostics" (under "More" in the panel) and
+5. Feedback: press "Copy diagnostics" (under "More" in the panel) and
    paste it into the feedback form. It includes your personal skill
    file (AGENT_SKILL_PERSONAL.md); a consent dialog asks before
    copying, and pasting it into the form sends it to the developer.
@@ -191,10 +217,22 @@ and you review it. This is a beta, Windows only. Back up originals.
    field, or ask your agent: "Summarize what I changed in the
    FilmJanMang skill docs, including my personal file, so I can
    paste it into the feedback form."
-5. The installer is unsigned, so SmartScreen may warn
+6. The installer is unsigned, so SmartScreen may warn
    ("More info → Run anyway"). The Muse web page needs the Edge
    WebView2 runtime (built into Windows 11).
-6. Mini window: it appears only when you turn mini mode on, or when
+7. Camera presets: put the playhead on the frame you want, then
+   press "Camera presets" at the top, to the right of Help.
+   Compare the original, suggested looks, and other looks in one
+   window, adjust Strength, point at a range (I/O), and apply the
+   chosen look to that range only. Your agent does the processing.
+8. Muse video edit: point at a range (I/O) or select a clip, then
+   press "뮤즈 영상수정" beside Camera presets. Choose person,
+   background, or partial replacement, or FLF regeneration for
+   wrong motion; add an instruction and an optional reference
+   image, and the job is queued for your agent. FLF uses the
+   previous clip's last frame as the first image and the next
+   clip's first frame as the last image.
+9. Mini window: it appears only when you turn mini mode on, or when
    your agent starts work by chat while the app was not running
    (the agent launches it with `--clickchat-mini`). A running full
    window never shrinks on its own when a job starts.
