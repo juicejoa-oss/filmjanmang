@@ -78,10 +78,10 @@ cpu-time = "1"
 # Full window's right-hand Muse web page (login/chat) as a child
 # WebView2 view (MIT OR Apache-2.0). Windows only for now; other
 # platforms show an open-in-browser fallback in that space.
-wry = "0.53"
+wry = "0.57"
 # Windows tray icon: manage the window (full / mini / Muse web page /
 # quit) from the notification area (MIT OR Apache-2.0).
-tray-icon = "0.21"
+tray-icon = "0.26"
 
 [target.'cfg(all(not(target_arch = "wasm32"), any(not(unix), target_vendor = "apple", target_os = "android")))'.dependencies]
 # Read the preferred tags before matching regional Chinese aliases.
